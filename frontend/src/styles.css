@@ -1,0 +1,109 @@
+:root {
+  color-scheme: light;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  background:
+    radial-gradient(circle at top left, rgba(240, 171, 0, 0.18), transparent 28%),
+    linear-gradient(160deg, #f6f2e8 0%, #eef5ff 52%, #f7fafc 100%);
+}
+
+.app-shell {
+  min-height: 100vh;
+}
+
+.topbar {
+  background: rgba(255, 255, 255, 0.76);
+  backdrop-filter: blur(14px);
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.brand-mark {
+  font-weight: 800;
+  letter-spacing: -0.03em;
+}
+
+.hero-banner {
+  padding: 1rem 0 0.5rem;
+}
+
+.section-kicker,
+.endpoint-label {
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #c05621;
+}
+
+.endpoint-card,
+.soft-card,
+.issue-card,
+.nested-card {
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(14px);
+  border-radius: 1.25rem;
+}
+
+.endpoint-card {
+  padding: 1.25rem;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 18px 42px rgba(15, 23, 42, 0.08);
+}
+
+.soft-card {
+  box-shadow: 0 18px 42px rgba(15, 23, 42, 0.08);
+}
+
+.nested-card,
+.issue-card {
+  background: rgba(248, 250, 252, 0.92);
+}
+
+.loading-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.75rem 0 1.25rem;
+  padding: 0.65rem 0.9rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.84);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.photo-preview-wrap {
+  overflow: hidden;
+  border-radius: 1rem;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.photo-preview,
+.issue-thumb {
+  width: 100%;
+  max-height: 220px;
+  object-fit: cover;
+  display: block;
+  border-radius: 1rem;
+}
+
+.issue-thumb {
+  max-height: 180px;
+}
+
+.chat-answer {
+  padding: 1rem;
+  border-radius: 1rem;
+  background: rgba(248, 250, 252, 0.9);
+}
+
+.staff-controls {
+  padding-top: 0.75rem;
+  border-top: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.auth-card {
+  max-width: 760px;
+  margin: 0 auto;
+}
