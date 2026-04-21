@@ -14,6 +14,12 @@ function summarizeIssue(id) {
   });
 }
 
+function analyzeCommunityInsights(id) {
+  return serviceRequest(ANALYTICS_SERVICE_URL, `/issues/${id}/community-insights`, {
+    method: "POST"
+  });
+}
+
 function getDashboardSummary() {
   return serviceRequest(ANALYTICS_SERVICE_URL, "/dashboard-summary");
 }
@@ -26,6 +32,7 @@ function askCivicAssistant(question) {
 }
 
 module.exports = {
+  analyzeCommunityInsights,
   askCivicAssistant,
   classifyIssue,
   getDashboardSummary,

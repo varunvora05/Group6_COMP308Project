@@ -26,6 +26,16 @@ const issueSchema = new mongoose.Schema({
   photoUrl: String,
   aiSummary: String,
   aiSuggestedAction: String,
+  discussionSummary: String,
+  communitySentiment: {
+    type: String,
+    enum: ["NEGATIVE", "MIXED", "POSITIVE", "NEUTRAL"],
+    default: "NEUTRAL"
+  },
+  communitySentimentScore: {
+    type: Number,
+    default: 0
+  },
   tags: [{ type: String }],
   triageNotes: String,
   resolutionSummary: String,
@@ -67,9 +77,8 @@ const issueSchema = new mongoose.Schema({
   updatedAt: { type: Date, default: Date.now }
 });
 
-issueSchema.pre("save", function updateTimestamp(next) {
+issueSchema.pre("save", function updateTimestamp() {
   this.updatedAt = new Date();
-  next();
 });
 
 module.exports = mongoose.model("Issue", issueSchema);

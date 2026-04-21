@@ -66,6 +66,10 @@ module.exports = {
       const payload = await analyticsClient.summarizeIssue(id);
       return payload.issue;
     },
+    analyzeCommunityInsights: async (_, { id }) => {
+      const payload = await analyticsClient.analyzeCommunityInsights(id);
+      return payload.issue;
+    },
     markNotificationRead: async (_, { id }, context) => {
       const payload = await issueClient.markNotificationRead(id, context.user);
       return payload.notification;
@@ -103,6 +107,7 @@ module.exports = {
     tags: (issue) => issue.tags || [],
     upvotes: (issue) => issue.upvotes || [],
     comments: (issue) => issue.comments || [],
-    volunteers: (issue) => issue.volunteers || []
+    volunteers: (issue) => issue.volunteers || [],
+    statusHistory: (issue) => issue.statusHistory || []
   }
 };

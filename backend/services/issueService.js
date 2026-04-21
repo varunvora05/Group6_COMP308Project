@@ -91,6 +91,15 @@ function normalizeIssue(issueDoc) {
       note: entry.note,
       createdAt: entry.createdAt?.toISOString()
     })),
+    statusHistory: (issueDoc.statusHistory || []).map((entry) => ({
+      id: entry._id?.toString(),
+      status: entry.status,
+      changedAt: entry.changedAt?.toISOString(),
+      note: entry.note
+    })),
+    discussionSummary: issueDoc.discussionSummary,
+    communitySentiment: issueDoc.communitySentiment || "NEUTRAL",
+    communitySentimentScore: issueDoc.communitySentimentScore ?? 0,
     createdAt: issueDoc.createdAt?.toISOString(),
     updatedAt: issueDoc.updatedAt?.toISOString()
   };
@@ -116,6 +125,9 @@ async function createIssue(input, currentUser) {
     priority: inferPriority(combinedText),
     alertLevel: inferAlertLevel(combinedText),
     assignedTeam: "Operations",
+    discussionSummary: "No community discussion yet.",
+    communitySentiment: "NEUTRAL",
+    communitySentimentScore: 0,
     statusHistory: [{ status: "OPEN", note: "Issue reported by resident." }],
     reporterId: currentUser.id
   });
@@ -279,7 +291,7 @@ async function addComment(issueId, message, currentUser) {
     userId: issue.reporterId,
     issueId: issue._id,
     type: "COMMUNITY_COMMENT",
-    title: "Community advocate comment added",
+    title: "Community activist comment added",
     message: `${currentUser.name} added support notes to "${issue.title}".`
   });
 
@@ -335,7 +347,7 @@ async function volunteerForIssue(issueId, note, currentUser) {
       audienceRoles: ["STAFF"],
       issueId: issue._id,
       type: "VOLUNTEER_SUPPORT",
-      title: "Community advocate volunteered",
+      title: "Community activist volunteered",
       message: `${currentUser.name} offered support for "${issue.title}".`
     });
   }

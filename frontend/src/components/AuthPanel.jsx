@@ -17,7 +17,7 @@ function AuthPanel({
             <p className="section-kicker mb-2">Authentication & User Management</p>
             <h2 className="mb-1">{authMode === "register" ? "Create Account" : "Sign In"}</h2>
             <p className="text-secondary mb-0">
-              Choose a role to open the correct feature set for residents, municipal staff, or community advocates.
+              Choose a role to open the correct feature set for residents, municipal staff, or community activists.
             </p>
           </div>
           <Button variant="outline-secondary" onClick={onModeChange}>
@@ -74,7 +74,7 @@ function AuthPanel({
                     >
                       <option value="RESIDENT">Resident</option>
                       <option value="STAFF">Municipal Staff</option>
-                      <option value="ADVOCATE">Community Advocate</option>
+                      <option value="ADVOCATE">Community Activist</option>
                     </Form.Select>
                   </Form.Group>
                 </Col>

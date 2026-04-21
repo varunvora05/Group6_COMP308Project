@@ -11,6 +11,7 @@ const AssistantGraphState = Annotation.Root({
   prompt: Annotation(),
   fallback: Annotation(),
   answer: Annotation(),
+  diagnosticMessage: Annotation(),
   suggestedActions: Annotation(),
   citedIssueIds: Annotation()
 });
@@ -52,8 +53,12 @@ ${state.issueContext}
   })
   .addNode("generate_answer", async (state) => {
     const response = await generateStructuredResponse(state.prompt, state.fallback);
+    const diagnosticMessage = response._diagnosticMessage || "";
     return {
-      answer: response.answer || state.fallback.answer,
+      answer: diagnosticMessage
+        ? `${response.answer || state.fallback.answer} ${diagnosticMessage}`.trim()
+        : response.answer || state.fallback.answer,
+      diagnosticMessage,
       suggestedActions: Array.isArray(response.suggestedActions)
         ? response.suggestedActions
         : state.fallback.suggestedActions,
@@ -92,6 +97,28 @@ function safeJsonParse(text) {
       return null;
     }
   }
+}
+
+function getGeminiDiagnosticMessage(error) {
+  const message = error?.message || String(error || "");
+
+  if (message.includes("API_KEY_SERVICE_BLOCKED")) {
+    return "The configured Gemini API key is blocked from calling the Generative Language API. Enable that API for the key's Google project or use a different Gemini-enabled key.";
+  }
+
+  if (message.includes("403 Forbidden")) {
+    return "Gemini rejected the current request with a 403 permission error. Check API key restrictions and API enablement in Google Cloud.";
+  }
+
+  if (message.includes("429")) {
+    return "Gemini rate limits were hit. Try again in a moment or use a different key/project quota.";
+  }
+
+  if (message.includes("401") || message.toLowerCase().includes("api key")) {
+    return "Gemini authentication failed. Verify the API key in backend/.env.";
+  }
+
+  return "Gemini is currently unavailable. Check the backend logs and the configured API key/project settings.";
 }
 
 function heuristicClassification(issue) {
@@ -140,10 +167,148 @@ function heuristicClassification(issue) {
   };
 }
 
+function clampSentimentScore(score) {
+  return Math.max(-1, Math.min(1, Number(score || 0)));
+}
+
+function toSentimentLabel(score) {
+  if (score >= 0.35) {
+    return "POSITIVE";
+  }
+
+  if (score <= -0.35) {
+    return "NEGATIVE";
+  }
+
+  if (Math.abs(score) >= 0.15) {
+    return "MIXED";
+  }
+
+  return "NEUTRAL";
+}
+
+function buildHeuristicCommunityInsights(issue) {
+  const comments = issue.comments || [];
+  const volunteers = issue.volunteers || [];
+  const upvotes = issue.upvotes || [];
+  const combinedText = comments.map((entry) => entry.message || "").join(" ").toLowerCase();
+
+  const positiveKeywords = ["thanks", "help", "support", "appreciate", "resolved", "great"];
+  const negativeKeywords = ["angry", "unsafe", "frustrated", "ignored", "bad", "danger", "urgent"];
+
+  let score = 0;
+  for (const keyword of positiveKeywords) {
+    if (combinedText.includes(keyword)) {
+      score += 0.2;
+    }
+  }
+  for (const keyword of negativeKeywords) {
+    if (combinedText.includes(keyword)) {
+      score -= 0.2;
+    }
+  }
+
+  if (upvotes.length >= 3) {
+    score -= 0.1;
+  }
+
+  if (volunteers.length > 0) {
+    score += 0.15;
+  }
+
+  const normalizedScore = clampSentimentScore(score);
+  const sentimentLabel = toSentimentLabel(normalizedScore);
+
+  const summaryParts = [];
+  if (comments.length > 0) {
+    summaryParts.push(`${comments.length} community comments have been added to this issue.`);
+  } else {
+    summaryParts.push("No activist comments have been added yet.");
+  }
+  if (upvotes.length > 0) {
+    summaryParts.push(`${upvotes.length} activists have upvoted the issue for visibility.`);
+  }
+  if (volunteers.length > 0) {
+    summaryParts.push(`${volunteers.length} volunteers have offered support.`);
+  } else {
+    summaryParts.push("No volunteers have signed up yet.");
+  }
+
+  return {
+    discussionSummary: summaryParts.join(" "),
+    communitySentiment: sentimentLabel,
+    communitySentimentScore: normalizedScore
+  };
+}
+
+function buildDeterministicAssistantFallback(question, issues) {
+  const normalizedQuestion = question.toLowerCase();
+  const urgentIssues = issues.filter((issue) => issue.alertLevel === "URGENT");
+  const openIssues = issues.filter((issue) => issue.status !== "RESOLVED");
+  const resolvedIssues = issues.filter((issue) => issue.status === "RESOLVED");
+
+  if (urgentIssues.length > 0 && /urgent|safety|hazard|danger|emergency/.test(normalizedQuestion)) {
+    const topUrgent = urgentIssues.slice(0, 3);
+    return {
+      answer: `There are ${urgentIssues.length} urgent safety-related issues right now. Highest priority items include ${topUrgent.map((issue) => `"${issue.title}" in ${issue.location}`).join(", ")}.`,
+      suggestedActions: [
+        "Assign or escalate urgent issues first.",
+        "Review alertLevel and status updates for the cited issues.",
+        "Coordinate staff or activist follow-up in affected neighborhoods."
+      ],
+      citedIssueIds: topUrgent.map((issue) => issue._id.toString())
+    };
+  }
+
+  if (/trend|pattern|cluster|heat|hotspot|analytics/.test(normalizedQuestion)) {
+    const categoryCounts = new Map();
+    for (const issue of issues) {
+      categoryCounts.set(issue.category || "General", (categoryCounts.get(issue.category || "General") || 0) + 1);
+    }
+    const [topCategory, topCount] =
+      Array.from(categoryCounts.entries()).sort((left, right) => right[1] - left[1])[0] || ["General", 0];
+
+    return {
+      answer: `Current trends show ${openIssues.length} open issues and ${resolvedIssues.length} resolved issues. The strongest category pattern in the recent queue is ${topCategory} with ${topCount} reports.`,
+      suggestedActions: [
+        "Review dashboard hotspots for area clustering.",
+        "Use AI triage on uncategorized or newly reported items.",
+        "Track backlog metrics for unassigned and aging issues."
+      ],
+      citedIssueIds: issues.slice(0, 3).map((issue) => issue._id.toString())
+    };
+  }
+
+  if (/resolved|open|status|progress|backlog/.test(normalizedQuestion)) {
+    return {
+      answer: `The current queue has ${openIssues.length} open issues and ${resolvedIssues.length} resolved issues. ${urgentIssues.length} issues are flagged as urgent.`,
+      suggestedActions: [
+        "Review the issue board for assignments and status history.",
+        "Use dashboard summary to monitor backlog and average resolution time.",
+        "Prioritize unassigned urgent issues first."
+      ],
+      citedIssueIds: issues.slice(0, 3).map((issue) => issue._id.toString())
+    };
+  }
+
+  return {
+    answer: `I could not reach Gemini right now, but the live dashboard still shows ${openIssues.length} open issues, ${resolvedIssues.length} resolved issues, and ${urgentIssues.length} urgent alerts.`,
+    suggestedActions: [
+      "Open dashboard summary for current metrics.",
+      "Check urgent alerts for the highest-risk issues.",
+      "Use the issue board filters to review open or resolved cases."
+    ],
+    citedIssueIds: issues.slice(0, 3).map((issue) => issue._id.toString())
+  };
+}
+
 async function generateStructuredResponse(prompt, fallback) {
   const model = getModel();
   if (!model) {
-    return fallback;
+    return {
+      ...fallback,
+      _diagnosticMessage: "No Gemini API key is configured in backend/.env."
+    };
   }
 
   try {
@@ -151,7 +316,12 @@ async function generateStructuredResponse(prompt, fallback) {
     const text = result.response.text();
     return safeJsonParse(text) || fallback;
   } catch (error) {
-    return fallback;
+    const diagnosticMessage = getGeminiDiagnosticMessage(error);
+    console.error("Gemini request failed:", error?.message || error);
+    return {
+      ...fallback,
+      _diagnosticMessage: diagnosticMessage
+    };
   }
 }
 
@@ -215,6 +385,193 @@ Category: ${issue.category || "Unknown"}
   await issue.save();
 
   return normalizeIssue(issue);
+}
+
+async function analyzeCommunityInsights(issueId) {
+  const issue = await Issue.findById(issueId);
+  if (!issue) {
+    throw new Error("Issue not found.");
+  }
+
+  const fallback = buildHeuristicCommunityInsights(issue);
+  const prompt = `
+You are analyzing community engagement around a municipal issue.
+Return strict JSON with keys:
+discussionSummary, communitySentiment, communitySentimentScore.
+communitySentiment must be one of NEGATIVE, MIXED, POSITIVE, NEUTRAL.
+communitySentimentScore must be between -1 and 1.
+
+Issue title: ${issue.title}
+Issue status: ${issue.status}
+Comments:
+${(issue.comments || []).map((entry) => `- ${entry.userName}: ${entry.message}`).join("\n") || "No comments"}
+Volunteer notes:
+${(issue.volunteers || []).map((entry) => `- ${entry.userName}: ${entry.note || "General support"}`).join("\n") || "No volunteers"}
+Upvote count: ${(issue.upvotes || []).length}
+`;
+
+  const response = await generateStructuredResponse(prompt, fallback);
+
+  issue.discussionSummary = response.discussionSummary || fallback.discussionSummary;
+  issue.communitySentiment = ["NEGATIVE", "MIXED", "POSITIVE", "NEUTRAL"].includes(response.communitySentiment)
+    ? response.communitySentiment
+    : fallback.communitySentiment;
+  issue.communitySentimentScore = clampSentimentScore(
+    response.communitySentimentScore ?? fallback.communitySentimentScore
+  );
+  await issue.save();
+
+  return normalizeIssue(issue);
+}
+
+function normalizeSeverity(value) {
+  const candidate = String(value || "MEDIUM").toUpperCase();
+
+  if (["LOW", "MEDIUM", "HIGH"].includes(candidate)) {
+    return candidate;
+  }
+
+  return "MEDIUM";
+}
+
+function buildBacklogMetrics(issues) {
+  const activeIssues = issues.filter((issue) => issue.status !== "RESOLVED");
+  const agingThresholdMs = 72 * 60 * 60 * 1000;
+  const now = Date.now();
+
+  const unassignedCount = activeIssues.filter((issue) => !issue.assignedToId).length;
+  const triageNeededCount = activeIssues.filter(
+    (issue) => !issue.aiSummary || !issue.aiSuggestedAction
+  ).length;
+  const escalatedCount = activeIssues.filter((issue) => issue.status === "ESCALATED").length;
+  const agingCount = activeIssues.filter((issue) => {
+    if (!issue.createdAt) {
+      return false;
+    }
+
+    return now - issue.createdAt.getTime() >= agingThresholdMs;
+  }).length;
+
+  return [
+    {
+      label: "Unassigned backlog",
+      count: unassignedCount,
+      detail: "Open issues without a named staff owner."
+    },
+    {
+      label: "Needs AI triage",
+      count: triageNeededCount,
+      detail: "Active issues still missing AI summary or suggested action."
+    },
+    {
+      label: "Escalated queue",
+      count: escalatedCount,
+      detail: "Cases already escalated for higher-priority follow-up."
+    },
+    {
+      label: "Aging backlog",
+      count: agingCount,
+      detail: "Active issues older than 72 hours."
+    }
+  ];
+}
+
+function buildFallbackTrendSignals({
+  topCategories,
+  hotspots,
+  openIssues,
+  resolvedIssues,
+  urgentIssues,
+  backlogMetrics
+}) {
+  const signals = [];
+  const largestCategory = topCategories[0];
+  const hottestSpot = hotspots[0];
+  const unassignedMetric = backlogMetrics.find((metric) => metric.label === "Unassigned backlog");
+  const triageMetric = backlogMetrics.find((metric) => metric.label === "Needs AI triage");
+
+  if (largestCategory) {
+    signals.push({
+      title: `${largestCategory.label} is leading the queue`,
+      description: `${largestCategory.count} reports are concentrated in this category, making it the clearest backlog trend right now.`,
+      severity: openIssues > resolvedIssues ? "HIGH" : "MEDIUM",
+      relatedLabel: largestCategory.label
+    });
+  }
+
+  if (hottestSpot) {
+    signals.push({
+      title: `${hottestSpot.label} is the current hotspot`,
+      description: `${hottestSpot.count} reports are clustered in this area, suggesting a neighborhood-level service pattern worth monitoring.`,
+      severity: hottestSpot.count >= 3 ? "HIGH" : "MEDIUM",
+      relatedLabel: hottestSpot.label
+    });
+  }
+
+  if (urgentIssues > 0) {
+    signals.push({
+      title: "Urgent queue needs active monitoring",
+      description: `${urgentIssues} issues are flagged as urgent, so response coordination and field updates should stay tight.`,
+      severity: urgentIssues >= 3 ? "HIGH" : "MEDIUM",
+      relatedLabel: "Urgent alerts"
+    });
+  }
+
+  if (unassignedMetric?.count) {
+    signals.push({
+      title: "Assignment gaps are slowing response",
+      description: `${unassignedMetric.count} active issues are still waiting for a named owner, which can increase backlog drift.`,
+      severity: unassignedMetric.count >= 3 ? "HIGH" : "MEDIUM",
+      relatedLabel: unassignedMetric.label
+    });
+  }
+
+  if (triageMetric?.count) {
+    signals.push({
+      title: "AI triage coverage can be improved",
+      description: `${triageMetric.count} active issues do not yet have a refreshed AI summary or suggested action.`,
+      severity: triageMetric.count >= 4 ? "MEDIUM" : "LOW",
+      relatedLabel: triageMetric.label
+    });
+  }
+
+  if (signals.length === 0) {
+    signals.push({
+      title: "Trend activity is stable",
+      description: "The current queue does not show a strong backlog or hotspot signal yet.",
+      severity: "LOW",
+      relatedLabel: null
+    });
+  }
+
+  return signals.slice(0, 4);
+}
+
+async function detectTrendSignals(snapshot) {
+  const fallbackSignals = buildFallbackTrendSignals(snapshot);
+  const prompt = `
+You are reviewing a municipal issue dashboard snapshot.
+Return strict JSON with key signals.
+signals must be an array of up to 4 objects with keys:
+title, description, severity, relatedLabel.
+severity must be LOW, MEDIUM, or HIGH.
+
+Dashboard snapshot:
+${JSON.stringify(snapshot, null, 2)}
+`;
+
+  const response = await generateStructuredResponse(prompt, { signals: fallbackSignals });
+  const rawSignals = Array.isArray(response.signals) ? response.signals : fallbackSignals;
+
+  return rawSignals
+    .filter((signal) => signal?.title && signal?.description)
+    .map((signal) => ({
+      title: signal.title,
+      description: signal.description,
+      severity: normalizeSeverity(signal.severity),
+      relatedLabel: signal.relatedLabel || null
+    }))
+    .slice(0, 4);
 }
 
 async function getDashboardSummary() {
@@ -284,6 +641,16 @@ async function getDashboardSummary() {
     .sort((a, b) => b.count - a.count)
     .slice(0, 6);
 
+  const backlogMetrics = buildBacklogMetrics(issues);
+  const trendSignals = await detectTrendSignals({
+    topCategories,
+    hotspots,
+    openIssues,
+    resolvedIssues,
+    urgentIssues,
+    backlogMetrics
+  });
+
   const trendSummary =
     topCategories.length > 0
       ? `Most reported issue type is ${topCategories[0].label} with ${topCategories[0].count} reports.`
@@ -300,21 +667,15 @@ async function getDashboardSummary() {
     topCategories,
     statusBreakdown,
     hotspots,
+    backlogMetrics,
+    trendSignals,
     trendSummary
   };
 }
 
 async function askCivicAssistant(question) {
   const issues = await Issue.find().sort({ createdAt: -1 }).limit(8);
-  const fallback = {
-    answer:
-      "I could not reach the AI model, but you can still review open, resolved, and urgent issues through the dashboard summary query.",
-    suggestedActions: [
-      "Query dashboardSummary for a quick overview.",
-      "Query urgentAlerts to surface high-priority cases."
-    ],
-    citedIssueIds: issues.slice(0, 3).map((issue) => issue._id.toString())
-  };
+  const fallback = buildDeterministicAssistantFallback(question, issues);
 
   const compactIssueContext = issues
     .map(
@@ -341,6 +702,7 @@ async function askCivicAssistant(question) {
 }
 
 module.exports = {
+  analyzeCommunityInsights,
   askCivicAssistant,
   classifyIssue,
   getDashboardSummary,

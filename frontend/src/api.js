@@ -48,6 +48,9 @@ export const DASHBOARD_QUERY = `
       photoUrl
       aiSummary
       aiSuggestedAction
+      discussionSummary
+      communitySentiment
+      communitySentimentScore
       triageNotes
       resolutionSummary
       assignedTeam
@@ -70,6 +73,12 @@ export const DASHBOARD_QUERY = `
         userName
         note
         createdAt
+      }
+      statusHistory {
+        id
+        status
+        changedAt
+        note
       }
       reporterId
       assignedToId
@@ -119,6 +128,17 @@ export const DASHBOARD_QUERY = `
         count
         latitude
         longitude
+      }
+      backlogMetrics {
+        label
+        count
+        detail
+      }
+      trendSignals {
+        title
+        description
+        severity
+        relatedLabel
       }
     }
   }
@@ -181,6 +201,14 @@ export const CLASSIFY_ISSUE_MUTATION = `
 export const SUMMARIZE_ISSUE_MUTATION = `
   mutation SummarizeIssue($id: ID!) {
     summarizeIssue(id: $id) {
+      id
+    }
+  }
+`;
+
+export const ANALYZE_COMMUNITY_MUTATION = `
+  mutation AnalyzeCommunityInsights($id: ID!) {
+    analyzeCommunityInsights(id: $id) {
       id
     }
   }

@@ -1,5 +1,21 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Badge, Button, ButtonGroup, Card, Col, Form, Row, Stack } from "react-bootstrap";
+
+function formatRoleLabel(role) {
+  if (role === "ADVOCATE") {
+    return "Community Activist";
+  }
+
+  if (role === "STAFF") {
+    return "Municipal Staff";
+  }
+
+  if (role === "RESIDENT") {
+    return "Resident";
+  }
+
+  return role || "Unknown";
+}
 
 function formatDate(value) {
   if (!value) {
@@ -9,9 +25,40 @@ function formatDate(value) {
   return new Date(value).toLocaleString();
 }
 
+function getPriorityWeight(issue) {
+  const alertWeight = issue.alertLevel === "URGENT" ? 3 : issue.alertLevel === "WATCH" ? 2 : 1;
+  const priorityWeight = issue.priority === "HIGH" ? 3 : issue.priority === "MEDIUM" ? 2 : 1;
+  const assignmentWeight = issue.assignedToId ? 0 : 2;
+  return alertWeight + priorityWeight + assignmentWeight;
+}
+
+function getAdvocacyWeight(issue) {
+  const supportGapWeight =
+    ((issue.upvotes || []).length === 0 ? 2 : 0) + ((issue.volunteers || []).length === 0 ? 1 : 0);
+  const urgencyWeight = issue.alertLevel === "URGENT" ? 3 : issue.alertLevel === "WATCH" ? 2 : 1;
+  return supportGapWeight + urgencyWeight;
+}
+
+function getSentimentVariant(sentiment) {
+  if (sentiment === "POSITIVE") {
+    return "success";
+  }
+
+  if (sentiment === "NEGATIVE") {
+    return "danger";
+  }
+
+  if (sentiment === "MIXED") {
+    return "warning";
+  }
+
+  return "secondary";
+}
+
 function StaffControls({ issue, staffUsers, onAction, submitting }) {
   const [form, setForm] = useState({
     status: issue.status,
+    category: issue.category || "General",
     priority: issue.priority || "MEDIUM",
     alertLevel: issue.alertLevel || "NORMAL",
     assignedToId: issue.assignedToId || "",
@@ -35,6 +82,13 @@ function StaffControls({ issue, staffUsers, onAction, submitting }) {
           </Form.Select>
         </Col>
         <Col md={4}>
+          <Form.Control
+            value={form.category}
+            onChange={(event) => setForm({ ...form, category: event.target.value })}
+            placeholder="Category"
+          />
+        </Col>
+        <Col md={4}>
           <Form.Select
             value={form.priority}
             onChange={(event) => setForm({ ...form, priority: event.target.value })}
@@ -54,7 +108,7 @@ function StaffControls({ issue, staffUsers, onAction, submitting }) {
             <option value="URGENT">URGENT</option>
           </Form.Select>
         </Col>
-        <Col md={6}>
+        <Col md={4}>
           <Form.Select
             value={form.assignedToId}
             onChange={(event) => setForm({ ...form, assignedToId: event.target.value })}
@@ -67,7 +121,7 @@ function StaffControls({ issue, staffUsers, onAction, submitting }) {
             ))}
           </Form.Select>
         </Col>
-        <Col md={6}>
+        <Col md={4}>
           <Form.Control
             value={form.assignedTeam}
             onChange={(event) => setForm({ ...form, assignedTeam: event.target.value })}
@@ -98,9 +152,9 @@ function StaffControls({ issue, staffUsers, onAction, submitting }) {
           size="sm"
           variant="outline-secondary"
           disabled={submitting}
-          onClick={() => onAction("classify", issue.id)}
+          onClick={() => onAction("triage", issue.id)}
         >
-          AI classify
+          Run AI triage
         </Button>
         <Button
           size="sm"
@@ -108,7 +162,15 @@ function StaffControls({ issue, staffUsers, onAction, submitting }) {
           disabled={submitting}
           onClick={() => onAction("summarize", issue.id)}
         >
-          AI summarize
+          Refresh summary
+        </Button>
+        <Button
+          size="sm"
+          variant="outline-secondary"
+          disabled={submitting}
+          onClick={() => onAction("communityInsights", issue.id)}
+        >
+          Community insights
         </Button>
       </ButtonGroup>
     </div>
@@ -170,30 +232,25 @@ function AdvocateControls({ issue, me, onAction, submitting }) {
       >
         Add comment
       </Button>
-
-      {(issue.comments || []).length > 0 ? (
-        <Card className="nested-card border-0 mt-3">
-          <Card.Body>
-            <strong>Community Comments</strong>
-            <Stack gap={2} className="mt-2">
-              {issue.comments.map((entry) => (
-                <div key={entry.id || `${entry.userId}-${entry.createdAt}`}>
-                  <div className="small fw-semibold">
-                    {entry.userName} ({entry.role})
-                  </div>
-                  <div className="small text-secondary">{entry.message}</div>
-                </div>
-              ))}
-            </Stack>
-          </Card.Body>
-        </Card>
-      ) : null}
+      <Button
+        size="sm"
+        variant="outline-secondary"
+        className="ms-2"
+        disabled={submitting}
+        onClick={() => onAction("communityInsights", issue.id)}
+      >
+        Summarize discussion
+      </Button>
     </div>
   );
 }
 
 function IssueBoard({ issues, me, onAction, staffUsers, submitting }) {
   const [showMineOnly, setShowMineOnly] = useState(false);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [statusFilter, setStatusFilter] = useState("ALL");
+  const [priorityFilter, setPriorityFilter] = useState("ALL");
+  const [categoryFilter, setCategoryFilter] = useState("ALL");
   const isResident = me?.role === "RESIDENT";
   const isStaff = me?.role === "STAFF";
   const isAdvocate = me?.role === "ADVOCATE";
@@ -206,6 +263,14 @@ function IssueBoard({ issues, me, onAction, staffUsers, submitting }) {
 
     setShowMineOnly(false);
   }, [isResident, isStaff, isAdvocate]);
+
+  const categories = useMemo(
+    () =>
+      Array.from(new Set(issues.map((issue) => issue.category).filter(Boolean))).sort((left, right) =>
+        left.localeCompare(right)
+      ),
+    [issues]
+  );
 
   const engagedIssueIds = new Set(
     issues
@@ -222,31 +287,62 @@ function IssueBoard({ issues, me, onAction, staffUsers, submitting }) {
       .map((issue) => issue.id)
   );
 
-  const visibleIssues = issues.filter((issue) => {
-    if (!me) {
-      return false;
-    }
+  const visibleIssues = issues
+    .filter((issue) => {
+      if (!me) {
+        return false;
+      }
 
-    if (isResident) {
-      return issue.reporterId === me.id || issue.assignedToId === me.id;
-    }
+      if (isResident && issue.reporterId !== me.id && issue.assignedToId !== me.id) {
+        return false;
+      }
 
-    if (isStaff && showMineOnly) {
-      return issue.assignedToId === me.id;
-    }
+      if (isStaff && showMineOnly && issue.assignedToId !== me.id) {
+        return false;
+      }
 
-    if (isAdvocate && showMineOnly) {
-      return engagedIssueIds.has(issue.id);
-    }
+      if (isAdvocate && showMineOnly && !engagedIssueIds.has(issue.id)) {
+        return false;
+      }
 
-    return true;
-  });
+      if (statusFilter !== "ALL" && issue.status !== statusFilter) {
+        return false;
+      }
+
+      if (priorityFilter !== "ALL" && issue.priority !== priorityFilter) {
+        return false;
+      }
+
+      if (categoryFilter !== "ALL" && issue.category !== categoryFilter) {
+        return false;
+      }
+
+      if (searchTerm.trim()) {
+        const haystack = `${issue.title} ${issue.description} ${issue.location} ${issue.neighborhood || ""}`.toLowerCase();
+        if (!haystack.includes(searchTerm.trim().toLowerCase())) {
+          return false;
+        }
+      }
+
+      return true;
+    })
+    .sort((left, right) => {
+      if (isStaff) {
+        return getPriorityWeight(right) - getPriorityWeight(left);
+      }
+
+      if (isAdvocate) {
+        return getAdvocacyWeight(right) - getAdvocacyWeight(left);
+      }
+
+      return new Date(right.createdAt || 0).getTime() - new Date(left.createdAt || 0).getTime();
+    });
 
   const boardLabel = isResident
     ? "Resident Tracking"
     : isStaff
       ? "Staff Dashboard"
-      : "Community Advocate Monitor";
+      : "Community Activist Monitor";
   const toggleLabel = isStaff
     ? showMineOnly
       ? "Show all issues"
@@ -278,6 +374,49 @@ function IssueBoard({ issues, me, onAction, staffUsers, submitting }) {
           ) : null}
         </div>
 
+        <Row className="g-2 mb-3">
+          <Col lg={5}>
+            <Form.Control
+              value={searchTerm}
+              onChange={(event) => setSearchTerm(event.target.value)}
+              placeholder="Search title, location, or neighborhood"
+            />
+          </Col>
+          <Col md={4} lg={2}>
+            <Form.Select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+              <option value="ALL">All statuses</option>
+              <option value="OPEN">OPEN</option>
+              <option value="IN_PROGRESS">IN_PROGRESS</option>
+              <option value="ESCALATED">ESCALATED</option>
+              <option value="RESOLVED">RESOLVED</option>
+            </Form.Select>
+          </Col>
+          <Col md={4} lg={2}>
+            <Form.Select
+              value={priorityFilter}
+              onChange={(event) => setPriorityFilter(event.target.value)}
+            >
+              <option value="ALL">All priority</option>
+              <option value="LOW">LOW</option>
+              <option value="MEDIUM">MEDIUM</option>
+              <option value="HIGH">HIGH</option>
+            </Form.Select>
+          </Col>
+          <Col md={4} lg={3}>
+            <Form.Select
+              value={categoryFilter}
+              onChange={(event) => setCategoryFilter(event.target.value)}
+            >
+              <option value="ALL">All categories</option>
+              {categories.map((category) => (
+                <option key={category} value={category}>
+                  {category}
+                </option>
+              ))}
+            </Form.Select>
+          </Col>
+        </Row>
+
         <Row className="g-3">
           {visibleIssues.length === 0 ? (
             <Col xs={12}>
@@ -293,12 +432,22 @@ function IssueBoard({ issues, me, onAction, staffUsers, submitting }) {
                   <div className="d-flex flex-wrap gap-2 mb-2">
                     <Badge bg="primary">{issue.status}</Badge>
                     <Badge bg="secondary">{issue.category || "General"}</Badge>
-                    <Badge bg={issue.alertLevel === "URGENT" ? "danger" : "warning"}>
+                    <Badge bg={issue.priority === "HIGH" ? "danger" : issue.priority === "MEDIUM" ? "warning" : "success"} text={issue.priority === "MEDIUM" ? "dark" : "light"}>
+                      {issue.priority || "LOW"}
+                    </Badge>
+                    <Badge bg={issue.alertLevel === "URGENT" ? "danger" : "warning"} text={issue.alertLevel === "URGENT" ? "light" : "dark"}>
                       {issue.alertLevel}
                     </Badge>
                   </div>
                   <h5>{issue.title}</h5>
                   <p className="text-secondary">{issue.description}</p>
+
+                  <div className="engagement-strip mb-3">
+                    <span>{(issue.upvotes || []).length} upvotes</span>
+                    <span>{(issue.comments || []).length} comments</span>
+                    <span>{(issue.volunteers || []).length} volunteers</span>
+                  </div>
+
                   <Stack gap={1} className="small text-secondary mb-3">
                     <span>
                       <strong>Location:</strong> {issue.location}
@@ -325,7 +474,7 @@ function IssueBoard({ issues, me, onAction, staffUsers, submitting }) {
                     <Card.Body>
                       <strong>AI Summary</strong>
                       <p className="mb-1 text-secondary">
-                        {issue.aiSummary || "Run AI summarization to generate a staff-ready summary."}
+                        {issue.aiSummary || "Run AI triage to generate a staff-ready summary."}
                       </p>
                       <strong>Suggested Action</strong>
                       <p className="mb-0 text-secondary">
@@ -333,6 +482,81 @@ function IssueBoard({ issues, me, onAction, staffUsers, submitting }) {
                       </p>
                     </Card.Body>
                   </Card>
+
+                  {isStaff || isAdvocate ? (
+                    <Card className="nested-card border-0 mb-3">
+                      <Card.Body>
+                        <div className="d-flex justify-content-between align-items-center gap-2 mb-2">
+                          <strong>Community Insights</strong>
+                          <Badge bg={getSentimentVariant(issue.communitySentiment)} text={issue.communitySentiment === "MIXED" ? "dark" : "light"}>
+                            {issue.communitySentiment || "NEUTRAL"}
+                          </Badge>
+                        </div>
+                        <p className="mb-1 text-secondary">
+                          {issue.discussionSummary || "Run community insights after comments start coming in."}
+                        </p>
+                        <div className="small text-secondary">
+                          Sentiment score: {(Number(issue.communitySentimentScore || 0)).toFixed(2)}
+                        </div>
+                      </Card.Body>
+                    </Card>
+                  ) : null}
+
+                  {(issue.statusHistory || []).length > 0 ? (
+                    <Card className="nested-card border-0 mb-3">
+                      <Card.Body>
+                        <strong>Status Timeline</strong>
+                        <Stack gap={2} className="mt-2">
+                          {(issue.statusHistory || []).slice(-3).reverse().map((entry) => (
+                            <div key={entry.id || `${entry.status}-${entry.changedAt}`}>
+                              <div className="small fw-semibold">
+                                {entry.status} • {formatDate(entry.changedAt)}
+                              </div>
+                              <div className="small text-secondary">
+                                {entry.note || "No update note provided."}
+                              </div>
+                            </div>
+                          ))}
+                        </Stack>
+                      </Card.Body>
+                    </Card>
+                  ) : null}
+
+                  {(issue.volunteers || []).length > 0 ? (
+                    <Card className="nested-card border-0 mb-3">
+                      <Card.Body>
+                        <strong>Volunteer Coordination</strong>
+                        <Stack gap={2} className="mt-2">
+                          {issue.volunteers.map((entry) => (
+                            <div key={entry.id || `${entry.userId}-${entry.createdAt}`}>
+                              <div className="small fw-semibold">{entry.userName}</div>
+                              <div className="small text-secondary">
+                                {entry.note || "Volunteer offered general support."}
+                              </div>
+                            </div>
+                          ))}
+                        </Stack>
+                      </Card.Body>
+                    </Card>
+                  ) : null}
+
+                  {(issue.comments || []).length > 0 ? (
+                    <Card className="nested-card border-0 mb-3">
+                      <Card.Body>
+                        <strong>Community Comments</strong>
+                        <Stack gap={2} className="mt-2">
+                          {(issue.comments || []).slice(-3).reverse().map((entry) => (
+                            <div key={entry.id || `${entry.userId}-${entry.createdAt}`}>
+                              <div className="small fw-semibold">
+                                {entry.userName} ({formatRoleLabel(entry.role)})
+                              </div>
+                              <div className="small text-secondary">{entry.message}</div>
+                            </div>
+                          ))}
+                        </Stack>
+                      </Card.Body>
+                    </Card>
+                  ) : null}
 
                   {isStaff ? (
                     <StaffControls

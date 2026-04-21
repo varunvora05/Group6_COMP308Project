@@ -30,6 +30,9 @@ module.exports = gql`
     photoUrl: String
     aiSummary: String
     aiSuggestedAction: String
+    discussionSummary: String
+    communitySentiment: String
+    communitySentimentScore: Float
     tags: [String!]!
     triageNotes: String
     resolutionSummary: String
@@ -38,6 +41,7 @@ module.exports = gql`
     upvotes: [IssueUpvote!]!
     comments: [IssueComment!]!
     volunteers: [IssueVolunteer!]!
+    statusHistory: [IssueStatusHistory!]!
     reporterId: ID!
     assignedToId: ID
     reporter: User
@@ -65,6 +69,8 @@ module.exports = gql`
     topCategories: [CategoryStat!]!
     statusBreakdown: [StatusStat!]!
     hotspots: [HeatmapPoint!]!
+    backlogMetrics: [QueueMetric!]!
+    trendSignals: [TrendSignal!]!
     trendSummary: String!
   }
 
@@ -112,6 +118,26 @@ module.exports = gql`
     userName: String
     note: String
     createdAt: String
+  }
+
+  type IssueStatusHistory {
+    id: ID
+    status: String
+    changedAt: String
+    note: String
+  }
+
+  type QueueMetric {
+    label: String!
+    count: Int!
+    detail: String!
+  }
+
+  type TrendSignal {
+    title: String!
+    description: String!
+    severity: String!
+    relatedLabel: String
   }
 
   input RegisterInput {
@@ -183,6 +209,7 @@ module.exports = gql`
     updateIssue(id: ID!, input: UpdateIssueInput!): Issue!
     classifyIssue(id: ID!): Issue!
     summarizeIssue(id: ID!): Issue!
+    analyzeCommunityInsights(id: ID!): Issue!
     markNotificationRead(id: ID!): Notification!
     addComment(input: AddCommentInput!): Issue!
     toggleUpvote(issueId: ID!): Issue!

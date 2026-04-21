@@ -24,6 +24,15 @@ function createAnalyticsApp() {
     }
   });
 
+  app.post("/issues/:id/community-insights", async (req, res) => {
+    try {
+      const issue = await analyticsService.analyzeCommunityInsights(req.params.id);
+      res.json({ issue });
+    } catch (error) {
+      res.status(400).json({ error: error.message });
+    }
+  });
+
   app.get("/dashboard-summary", async (_, res) => {
     try {
       const summary = await analyticsService.getDashboardSummary();
